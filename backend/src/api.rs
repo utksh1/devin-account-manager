@@ -22,13 +22,12 @@ fn now_ms() -> i64 {
 }
 
 fn log_event(state: &AppState, level: &str, event: &str, account_id: Option<&str>, message: &str) {
-    let mut conn = state.lock().unwrap();
+    let conn = state.lock().unwrap();
     let _ = conn.execute(
         "INSERT INTO activity_log(ts, level, event, account_id, message) VALUES(?1,?2,?3,?4,?5)",
         params![now_ms(), level, event, account_id, message],
     );
 }
-
 
 /// Run blocking webhook sends on a dedicated thread (no nested runtime drop).
 async fn futures_blocking_notify(
@@ -51,7 +50,7 @@ async fn notify_webhooks(state: &AppState, event: Event, title: &str, message: &
         list_webhook_rows(&conn)
     };
     let results = futures_blocking_notify(hooks, event, title, message).await;
-    if let Ok(mut conn) = state.lock() {
+    if let Ok(conn) = state.lock() {
         for (id, res) in results {
             let status = match res {
                 Ok(()) => "ok".to_string(),
@@ -104,14 +103,24 @@ fn load_tags(conn: &rusqlite::Connection, account_id: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn account_with_tags(conn: &rusqlite::Connection, row: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
+fn account_with_tags(
+    conn: &rusqlite::Connection,
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<Account> {
     let mut a = account_from_row(row)?;
     a.tags = load_tags(conn, &a.id);
     Ok(a)
 }
 
-fn set_account_tags(conn: &rusqlite::Connection, account_id: &str, tags: &[String]) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM account_tags WHERE account_id = ?1", params![account_id])?;
+fn set_account_tags(
+    conn: &rusqlite::Connection,
+    account_id: &str,
+    tags: &[String],
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM account_tags WHERE account_id = ?1",
+        params![account_id],
+    )?;
     for t in tags {
         let exists: bool = conn
             .query_row("SELECT COUNT(1) FROM tags WHERE id=?1", params![t], |r| {
@@ -174,7 +183,7 @@ fn list_webhook_rows(conn: &rusqlite::Connection) -> Vec<Webhook> {
         Ok(s) => s,
         Err(_) => return Vec::new(),
     };
-    stmt.query_map([], |r| webhook_from_row(r))
+    stmt.query_map([], webhook_from_row)
         .map(|rows| rows.filter_map(|r| r.ok()).collect())
         .unwrap_or_default()
 }
@@ -237,10 +246,20 @@ fn create_task(state: &AppState, kind: &str, total: i64, message: &str) -> Strin
 fn update_task(state: &AppState, id: &str, done: i64, failed: i64, message: &str) {
     let conn = state.lock().unwrap();
     let total: i64 = conn
-        .query_row("SELECT total FROM tasks WHERE id=?1", params![id], |r| r.get(0))
+        .query_row("SELECT total FROM tasks WHERE id=?1", params![id], |r| {
+            r.get(0)
+        })
         .unwrap_or(1);
-    let progress = if total > 0 { done as f64 / total as f64 } else { 1.0 };
-    let status = if done >= total { "completed" } else { "running" };
+    let progress = if total > 0 {
+        done as f64 / total as f64
+    } else {
+        1.0
+    };
+    let status = if done >= total {
+        "completed"
+    } else {
+        "running"
+    };
     let _ = conn.execute(
         "UPDATE tasks SET done=?2, failed=?3, progress=?4, status=?5, message=?6, updated_at=?7 WHERE id=?1",
         params![id, done, failed, progress, status, message, now_ms()],
@@ -272,7 +291,10 @@ async fn get_account(
     });
     match row {
         Ok(a) => Ok(Json(json!({ "account": a }))),
-        Err(_) => Err((StatusCode::NOT_FOUND, Json(json!({ "error": "account not found" })))),
+        Err(_) => Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "account not found" })),
+        )),
     }
 }
 
@@ -281,14 +303,21 @@ async fn create_account(
     Json(body): Json<NewAccount>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     if body.email.trim().is_empty() {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({ "error": "email is required" }))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "email is required" })),
+        ));
     }
     let id = uuid::Uuid::new_v4().to_string();
     let now = now_ms();
     {
         let conn = state.lock().unwrap();
         let dup: Option<String> = conn
-            .query_row("SELECT id FROM accounts WHERE email = ?1", params![body.email.trim()], |r| r.get(0))
+            .query_row(
+                "SELECT id FROM accounts WHERE email = ?1",
+                params![body.email.trim()],
+                |r| r.get(0),
+            )
             .ok();
         if dup.is_some() {
             return Err((
@@ -317,7 +346,13 @@ async fn create_account(
             let _ = set_account_tags(&conn, &id, tags);
         }
     }
-    log_event(&state, "info", "account.add", Some(&id), &format!("added account {}", body.email));
+    log_event(
+        &state,
+        "info",
+        "account.add",
+        Some(&id),
+        &format!("added account {}", body.email),
+    );
     get_account(State(state), Path(id)).await
 }
 
@@ -329,24 +364,45 @@ async fn update_account(
     {
         let conn = state.lock().unwrap();
         let exists: bool = conn
-            .query_row("SELECT COUNT(1) FROM accounts WHERE id=?1", params![id], |r| r.get::<_, i64>(0))
+            .query_row(
+                "SELECT COUNT(1) FROM accounts WHERE id=?1",
+                params![id],
+                |r| r.get::<_, i64>(0),
+            )
             .map(|c| c > 0)
             .unwrap_or(false);
         if !exists {
-            return Err((StatusCode::NOT_FOUND, Json(json!({ "error": "account not found" }))));
+            return Err((
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": "account not found" })),
+            ));
         }
         if let Some(email) = &body.email {
-            conn.execute("UPDATE accounts SET email=?2 WHERE id=?1", params![id, email.trim()])
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))))?;
+            conn.execute(
+                "UPDATE accounts SET email=?2 WHERE id=?1",
+                params![id, email.trim()],
+            )
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": e.to_string() })),
+                )
+            })?;
         }
         if let Some(n) = &body.nickname {
-            let _ = conn.execute("UPDATE accounts SET nickname=?2 WHERE id=?1", params![id, n]);
+            let _ = conn.execute(
+                "UPDATE accounts SET nickname=?2 WHERE id=?1",
+                params![id, n],
+            );
         }
         if let Some(p) = &body.plan {
             let _ = conn.execute("UPDATE accounts SET plan=?2 WHERE id=?1", params![id, p]);
         }
         if let Some(pt) = &body.plan_title {
-            let _ = conn.execute("UPDATE accounts SET plan_title=?2 WHERE id=?1", params![id, pt]);
+            let _ = conn.execute(
+                "UPDATE accounts SET plan_title=?2 WHERE id=?1",
+                params![id, pt],
+            );
         }
         if let Some(t) = &body.session_token {
             let _ = conn.execute(
@@ -355,20 +411,38 @@ async fn update_account(
             );
         }
         if let Some(u) = &body.session_user_id {
-            let _ = conn.execute("UPDATE accounts SET session_user_id=?2 WHERE id=?1", params![id, u]);
+            let _ = conn.execute(
+                "UPDATE accounts SET session_user_id=?2 WHERE id=?1",
+                params![id, u],
+            );
         }
         if body.group_id.is_some() {
-            let _ = conn.execute("UPDATE accounts SET group_id=?2 WHERE id=?1", params![id, body.group_id]);
+            let _ = conn.execute(
+                "UPDATE accounts SET group_id=?2 WHERE id=?1",
+                params![id, body.group_id],
+            );
         }
         if body.proxy_id.is_some() {
-            let _ = conn.execute("UPDATE accounts SET proxy_id=?2 WHERE id=?1", params![id, body.proxy_id]);
+            let _ = conn.execute(
+                "UPDATE accounts SET proxy_id=?2 WHERE id=?1",
+                params![id, body.proxy_id],
+            );
         }
         if let Some(tags) = &body.tags {
             let _ = set_account_tags(&conn, &id, tags);
         }
-        let _ = conn.execute("UPDATE accounts SET updated_at=?2 WHERE id=?1", params![id, now_ms()]);
+        let _ = conn.execute(
+            "UPDATE accounts SET updated_at=?2 WHERE id=?1",
+            params![id, now_ms()],
+        );
     }
-    log_event(&state, "info", "account.update", Some(&id), "account updated");
+    log_event(
+        &state,
+        "info",
+        "account.update",
+        Some(&id),
+        "account updated",
+    );
     get_account(State(state), Path(id)).await
 }
 
@@ -380,14 +454,24 @@ async fn delete_account(
     {
         let conn = state.lock().unwrap();
         email = conn
-            .query_row("SELECT email FROM accounts WHERE id=?1", params![id], |r| r.get(0))
+            .query_row("SELECT email FROM accounts WHERE id=?1", params![id], |r| {
+                r.get(0)
+            })
             .ok();
-        let n = conn.execute("DELETE FROM accounts WHERE id=?1", params![id]).unwrap_or(0);
+        let n = conn
+            .execute("DELETE FROM accounts WHERE id=?1", params![id])
+            .unwrap_or(0);
         if n == 0 {
             return Err((StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))));
         }
     }
-    log_event(&state, "info", "account.delete", Some(&id), &format!("deleted account {}", email.unwrap_or_default()));
+    log_event(
+        &state,
+        "info",
+        "account.delete",
+        Some(&id),
+        &format!("deleted account {}", email.unwrap_or_default()),
+    );
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -397,21 +481,36 @@ async fn switch_account(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let email: String;
     {
-        let mut conn = state.lock().unwrap();
-        let row = conn.query_row("SELECT email FROM accounts WHERE id=?1", params![id], |r| r.get(0));
+        let conn = state.lock().unwrap();
+        let row = conn.query_row("SELECT email FROM accounts WHERE id=?1", params![id], |r| {
+            r.get(0)
+        });
         match row {
             Ok(e) => email = e,
             Err(_) => return Err((StatusCode::NOT_FOUND, Json(json!({ "error": "not found" })))),
         }
-        conn.execute("UPDATE accounts SET is_active = 0 WHERE is_active = 1", []).unwrap_or(0);
+        conn.execute("UPDATE accounts SET is_active = 0 WHERE is_active = 1", [])
+            .unwrap_or(0);
         conn.execute(
             "UPDATE accounts SET is_active = 1, last_used_at = ?2, status = CASE WHEN status='unknown' THEN 'active' ELSE status END WHERE id=?1",
             params![id, now_ms()],
         )
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))))?;
     }
-    log_event(&state, "info", "account.switch", Some(&id), &format!("switched active account to {email}"));
-    notify_webhooks(&state, Event::AccountSwitched, "Account switched", &format!("Active account is now {email}")).await;
+    log_event(
+        &state,
+        "info",
+        "account.switch",
+        Some(&id),
+        &format!("switched active account to {email}"),
+    );
+    notify_webhooks(
+        &state,
+        Event::AccountSwitched,
+        "Account switched",
+        &format!("Active account is now {email}"),
+    )
+    .await;
     Ok(Json(json!({ "ok": true, "activeAccountId": id })))
 }
 
@@ -438,24 +537,31 @@ async fn check_account(
     }
     let Some(cookie) = token else {
         {
-            let mut conn = state.lock().unwrap();
+            let conn = state.lock().unwrap();
             let _ = conn.execute(
                 "UPDATE accounts SET status='error', last_error='no session token stored' WHERE id=?1",
                 params![id],
             );
         }
-        log_event(&state, "warn", "account.check", Some(&id), "no session token stored");
-        return Ok(Json(json!({ "ok": false, "error": "no session token stored" })));
+        log_event(
+            &state,
+            "warn",
+            "account.check",
+            Some(&id),
+            "no session token stored",
+        );
+        return Ok(Json(
+            json!({ "ok": false, "error": "no session token stored" }),
+        ));
     };
 
     let cookie2 = cookie.clone();
     let proxy2 = proxy_url_opt.clone();
     let api_result = tokio::task::spawn_blocking(move || {
-        devin_api::fetch_subscription(&cookie2, proxy2.as_deref())
-            .and_then(|sub| {
-                let usage = devin_api::fetch_usage(&cookie2, proxy2.as_deref())?;
-                Ok((sub, usage))
-            })
+        devin_api::fetch_subscription(&cookie2, proxy2.as_deref()).and_then(|sub| {
+            let usage = devin_api::fetch_usage(&cookie2, proxy2.as_deref())?;
+            Ok((sub, usage))
+        })
     })
     .await
     .unwrap_or_else(|e| Err(DevinError::Network(e.to_string())));
@@ -497,7 +603,13 @@ async fn check_account(
                 )
                 .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))))?;
             }
-            log_event(&state, "info", "account.check", Some(&id), "usage refreshed");
+            log_event(
+                &state,
+                "info",
+                "account.check",
+                Some(&id),
+                "usage refreshed",
+            );
             get_account(State(state), Path(id)).await
         }
         Err(e) => {
@@ -512,7 +624,13 @@ async fn check_account(
                 )
                 .unwrap_or(0);
             }
-            log_event(&state, "warn", "account.check", Some(&id), &format!("check failed: {msg}"));
+            log_event(
+                &state,
+                "warn",
+                "account.check",
+                Some(&id),
+                &format!("check failed: {msg}"),
+            );
             notify_webhooks(&state, Event::CheckFailed, "Check failed", &msg).await;
             get_account(State(state), Path(id)).await
         }
@@ -543,8 +661,18 @@ async fn check_all_accounts(State(state): State<AppState>) -> Json<Value> {
                     .unwrap_or(false)
             })
             .unwrap_or(false);
-        if ok_one { ok += 1 } else { failed += 1 }
-        update_task(&state, &task_id, (i + 1) as i64, failed, "checking accounts…");
+        if ok_one {
+            ok += 1
+        } else {
+            failed += 1
+        }
+        update_task(
+            &state,
+            &task_id,
+            (i + 1) as i64,
+            failed,
+            "checking accounts…",
+        );
     }
     update_task(&state, &task_id, total, failed, "completed");
     notify_webhooks(
@@ -552,18 +680,29 @@ async fn check_all_accounts(State(state): State<AppState>) -> Json<Value> {
         Event::BatchCompleted,
         "Batch check completed",
         &format!("{ok} ok, {failed} failed"),
-    );
+    )
+    .await;
     Json(json!({ "ok": true, "task": task_id, "done": ok, "failed": failed }))
 }
 
 async fn account_stats(State(state): State<AppState>) -> Json<Value> {
     let conn = state.lock().unwrap();
-    let total: i64 = conn.query_row("SELECT COUNT(1) FROM accounts", [], |r| r.get(0)).unwrap_or(0);
+    let total: i64 = conn
+        .query_row("SELECT COUNT(1) FROM accounts", [], |r| r.get(0))
+        .unwrap_or(0);
     let active: i64 = conn
-        .query_row("SELECT COUNT(1) FROM accounts WHERE status='active'", [], |r| r.get(0))
+        .query_row(
+            "SELECT COUNT(1) FROM accounts WHERE status='active'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap_or(0);
     let error: i64 = conn
-        .query_row("SELECT COUNT(1) FROM accounts WHERE status IN ('error','expired')", [], |r| r.get(0))
+        .query_row(
+            "SELECT COUNT(1) FROM accounts WHERE status IN ('error','expired')",
+            [],
+            |r| r.get(0),
+        )
         .unwrap_or(0);
     let expiring: i64 = conn
         .query_row(
@@ -596,8 +735,6 @@ struct LoginCaptureBody {
     nickname: Option<String>,
     group_id: Option<String>,
     proxy_id: Option<String>,
-    /// force_add: add even if login check fails (e.g. token-only import)
-    force_add: Option<bool>,
 }
 
 /// Login-capture: POST /api/auth1/password/login with the account's credentials,
@@ -607,19 +744,15 @@ async fn login_capture(
     State(state): State<AppState>,
     Json(body): Json<LoginCaptureBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let proxy_url_opt: Option<String> = body
-        .proxy_id
-        .as_ref()
-        .map(|pid| {
-            let conn = state.lock().unwrap();
-            conn.query_row(
-                "SELECT protocol || '://' || host || ':' || port FROM proxies WHERE id=?1",
-                params![pid],
-                |r| r.get::<_, String>(0),
-            )
-            .ok()
-        })
-        .flatten();
+    let proxy_url_opt: Option<String> = body.proxy_id.as_ref().and_then(|pid| {
+        let conn = state.lock().unwrap();
+        conn.query_row(
+            "SELECT protocol || '://' || host || ':' || port FROM proxies WHERE id=?1",
+            params![pid],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+    });
 
     let email = body.email.trim().to_string();
     let mut session_token = body.session_token.clone().unwrap_or_default();
@@ -666,7 +799,11 @@ async fn login_capture(
     let existing_id: Option<String> = {
         let conn = state.lock().unwrap();
         let existing: Option<String> = conn
-            .query_row("SELECT id FROM accounts WHERE email=?1", params![&email], |r| r.get(0))
+            .query_row(
+                "SELECT id FROM accounts WHERE email=?1",
+                params![&email],
+                |r| r.get(0),
+            )
             .ok();
         if let Some(eid) = existing {
             conn.execute(
@@ -703,12 +840,21 @@ async fn login_capture(
         if login_ok { "info" } else { "warn" },
         "account.login",
         Some(&id),
-        &format!("session captured for {} (login_ok={})", body.email, login_ok),
+        &format!(
+            "session captured for {} (login_ok={})",
+            body.email, login_ok
+        ),
     );
     if login_ok {
         notify_webhooks(&state, Event::LoginSuccess, "Login captured", &email).await;
     } else {
-        notify_webhooks(&state, Event::LoginFailed, "Login failed", login_err.as_deref().unwrap_or("unknown")).await;
+        notify_webhooks(
+            &state,
+            Event::LoginFailed,
+            "Login failed",
+            login_err.as_deref().unwrap_or("unknown"),
+        )
+        .await;
     }
     get_account(State(state), Path(id)).await
 }
@@ -729,7 +875,12 @@ async fn batch_login_capture(
     let mut failed = 0;
     let mut errors: Vec<String> = Vec::new();
     for (i, item) in items.iter().enumerate() {
-        let email = item.get("email").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let email = item
+            .get("email")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
         let password = item.get("password").and_then(|v| v.as_str());
         let token = item.get("sessionToken").and_then(|v| v.as_str());
         if email.is_empty() || (password.is_none() && token.is_none()) {
@@ -741,10 +892,18 @@ async fn batch_login_capture(
             email,
             password: password.map(|s| s.to_string()),
             session_token: token.map(|s| s.to_string()),
-            nickname: item.get("nickname").and_then(|v| v.as_str()).map(|s| s.to_string()),
-            group_id: item.get("groupId").and_then(|v| v.as_str()).map(|s| s.to_string()),
-            proxy_id: item.get("proxyId").and_then(|v| v.as_str()).map(|s| s.to_string()),
-            force_add: Some(false),
+            nickname: item
+                .get("nickname")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            group_id: item
+                .get("groupId")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            proxy_id: item
+                .get("proxyId")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
         };
         match login_capture(State(state.clone()), Json(lc_body)).await {
             Ok(_) => ok += 1,
@@ -753,7 +912,9 @@ async fn batch_login_capture(
                 errors.push(format!(
                     "{}: {}",
                     item.get("email").and_then(|v| v.as_str()).unwrap_or("?"),
-                    err.get("error").and_then(|v| v.as_str()).unwrap_or("unknown")
+                    err.get("error")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("unknown")
                 ));
             }
         }
@@ -774,9 +935,11 @@ async fn batch_login_capture(
 
 async fn list_proxies(State(state): State<AppState>) -> Json<Value> {
     let conn = state.lock().unwrap();
-    let mut stmt = conn.prepare("SELECT * FROM proxies ORDER BY created_at").expect("prepare");
+    let mut stmt = conn
+        .prepare("SELECT * FROM proxies ORDER BY created_at")
+        .expect("prepare");
     let proxies: Vec<Proxy> = stmt
-        .query_map([], |r| proxy_from_row(r))
+        .query_map([], proxy_from_row)
         .expect("query")
         .filter_map(|r| r.ok())
         .collect();
@@ -788,7 +951,10 @@ async fn create_proxy(
     Json(body): Json<NewProxy>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     if body.host.trim().is_empty() || body.port <= 0 {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({ "error": "host and port are required" }))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "host and port are required" })),
+        ));
     }
     let id = uuid::Uuid::new_v4().to_string();
     {
@@ -810,7 +976,13 @@ async fn create_proxy(
         )
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))))?;
     }
-    log_event(&state, "info", "proxy.add", None, &format!("added proxy {}:{}", body.host, body.port));
+    log_event(
+        &state,
+        "info",
+        "proxy.add",
+        None,
+        &format!("added proxy {}:{}", body.host, body.port),
+    );
     Ok(Json(json!({ "id": id })))
 }
 
@@ -820,7 +992,9 @@ async fn delete_proxy(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     {
         let conn = state.lock().unwrap();
-        let n = conn.execute("DELETE FROM proxies WHERE id=?1", params![id]).unwrap_or(0);
+        let n = conn
+            .execute("DELETE FROM proxies WHERE id=?1", params![id])
+            .unwrap_or(0);
         if n == 0 {
             return Err((StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))));
         }
@@ -835,7 +1009,10 @@ async fn check_proxy(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let proxy: Option<Proxy> = {
         let conn = state.lock().unwrap();
-        conn.query_row("SELECT * FROM proxies WHERE id=?1", params![id], |r| proxy_from_row(r)).ok()
+        conn.query_row("SELECT * FROM proxies WHERE id=?1", params![id], |r| {
+            proxy_from_row(r)
+        })
+        .ok()
     };
     let Some(p) = proxy else {
         return Err((StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))));
@@ -867,14 +1044,18 @@ async fn check_proxy(
                 .unwrap_or_else(|| format!("{}ms", latency.unwrap_or(0)))
         ),
     );
-    Ok(Json(json!({ "ok": ok, "latencyMs": latency, "error": err })))
+    Ok(Json(
+        json!({ "ok": ok, "latencyMs": latency, "error": err }),
+    ))
 }
 
 /// Validate all enabled proxies (task-tracked).
 async fn check_all_proxies(State(state): State<AppState>) -> Json<Value> {
     let ids: Vec<String> = {
         let conn = state.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id FROM proxies WHERE enabled=1").expect("prepare");
+        let mut stmt = conn
+            .prepare("SELECT id FROM proxies WHERE enabled=1")
+            .expect("prepare");
         stmt.query_map([], |r| r.get::<_, String>(0))
             .map(|rows| rows.filter_map(|r| r.ok()).collect())
             .unwrap_or_default()
@@ -887,7 +1068,9 @@ async fn check_all_proxies(State(state): State<AppState>) -> Json<Value> {
             .await
             .map(|v| v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false))
             .unwrap_or(false);
-        if ok { alive += 1 }
+        if ok {
+            alive += 1
+        }
         update_task(&state, &task_id, (i + 1) as i64, 0, "validating proxies…");
     }
     update_task(&state, &task_id, total, 0, "completed");
@@ -895,24 +1078,23 @@ async fn check_all_proxies(State(state): State<AppState>) -> Json<Value> {
 }
 
 /// Pick a proxy by strategy (for external tooling / registration flows).
-async fn pick_proxy(
-    State(state): State<AppState>,
-    Query(q): Query<StrategyBody>,
-) -> Json<Value> {
+async fn pick_proxy(State(state): State<AppState>, Query(q): Query<StrategyBody>) -> Json<Value> {
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
     let (proxies, strategy_str): (Vec<Proxy>, String) = {
         let conn = state.lock().unwrap();
         let mut stmt = conn
-            .prepare("SELECT * FROM proxies WHERE enabled=1 AND status IN ('alive','untested','slow')")
+            .prepare(
+                "SELECT * FROM proxies WHERE enabled=1 AND status IN ('alive','untested','slow')",
+            )
             .expect("prepare");
         let list: Vec<Proxy> = stmt
-            .query_map([], |r| proxy_from_row(r))
+            .query_map([], proxy_from_row)
             .expect("query")
             .filter_map(|r| r.ok())
             .collect();
         (list, q.strategy.unwrap_or_else(|| "round_robin".into()))
     };
-    let strategy = Strategy::from_str(&strategy_str);
+    let strategy = Strategy::parse(&strategy_str);
     let mut counter = COUNTER.fetch_add(1, Ordering::SeqCst);
     let picked = proxy_pool::pick(&proxies, strategy, &mut counter).map(|p| {
         json!({
@@ -947,12 +1129,16 @@ async fn create_webhook(
     Json(body): Json<NewWebhook>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     if body.url.trim().is_empty() || body.kind.trim().is_empty() {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({ "error": "kind and url are required" }))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "kind and url are required" })),
+        ));
     }
     let id = uuid::Uuid::new_v4().to_string();
     {
         let conn = state.lock().unwrap();
-        let events_json = serde_json::to_string(&body.events.unwrap_or_default()).unwrap_or_else(|_| "[]".into());
+        let events_json =
+            serde_json::to_string(&body.events.unwrap_or_default()).unwrap_or_else(|_| "[]".into());
         conn.execute(
             "INSERT INTO webhooks(id, kind, url, label, enabled, telegram_chat_id, custom_template, events, created_at)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
@@ -970,7 +1156,13 @@ async fn create_webhook(
         )
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))))?;
     }
-    log_event(&state, "info", "webhook.add", None, &format!("added webhook {}", body.kind));
+    log_event(
+        &state,
+        "info",
+        "webhook.add",
+        None,
+        &format!("added webhook {}", body.kind),
+    );
     Ok(Json(json!({ "id": id })))
 }
 
@@ -980,7 +1172,9 @@ async fn delete_webhook(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     {
         let conn = state.lock().unwrap();
-        let n = conn.execute("DELETE FROM webhooks WHERE id=?1", params![id]).unwrap_or(0);
+        let n = conn
+            .execute("DELETE FROM webhooks WHERE id=?1", params![id])
+            .unwrap_or(0);
         if n == 0 {
             return Err((StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))));
         }
@@ -996,7 +1190,10 @@ async fn test_webhook(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let hook: Option<Webhook> = {
         let conn = state.lock().unwrap();
-        conn.query_row("SELECT * FROM webhooks WHERE id=?1", params![id], |r| webhook_from_row(r)).ok()
+        conn.query_row("SELECT * FROM webhooks WHERE id=?1", params![id], |r| {
+            webhook_from_row(r)
+        })
+        .ok()
     };
     let Some(hook) = hook else {
         return Err((StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))));
@@ -1029,9 +1226,11 @@ async fn test_webhook(
 
 async fn list_machine_ids(State(state): State<AppState>) -> Json<Value> {
     let conn = state.lock().unwrap();
-    let mut stmt = conn.prepare("SELECT * FROM machine_ids ORDER BY created_at").expect("prepare");
+    let mut stmt = conn
+        .prepare("SELECT * FROM machine_ids ORDER BY created_at")
+        .expect("prepare");
     let ids: Vec<MachineId> = stmt
-        .query_map([], |r| machine_id_from_row(r))
+        .query_map([], machine_id_from_row)
         .expect("query")
         .filter_map(|r| r.ok())
         .collect();
@@ -1042,7 +1241,10 @@ async fn create_machine_id(
     State(state): State<AppState>,
     Json(body): Json<NewMachineId>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let value = body.value.clone().unwrap_or_else(proxy_pool::generate_machine_id);
+    let value = body
+        .value
+        .clone()
+        .unwrap_or_else(proxy_pool::generate_machine_id);
     let id = uuid::Uuid::new_v4().to_string();
     {
         let conn = state.lock().unwrap();
@@ -1052,8 +1254,16 @@ async fn create_machine_id(
         )
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))))?;
         if let Some(acc) = &body.bind_account_id {
-            conn.execute("UPDATE accounts SET machine_id=?2 WHERE id=?1", params![acc, value])
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))))?;
+            conn.execute(
+                "UPDATE accounts SET machine_id=?2 WHERE id=?1",
+                params![acc, value],
+            )
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": e.to_string() })),
+                )
+            })?;
         }
     }
     log_event(&state, "info", "machineid.add", None, "added machine id");
@@ -1066,7 +1276,9 @@ async fn delete_machine_id(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     {
         let conn = state.lock().unwrap();
-        let n = conn.execute("DELETE FROM machine_ids WHERE id=?1", params![id]).unwrap_or(0);
+        let n = conn
+            .execute("DELETE FROM machine_ids WHERE id=?1", params![id])
+            .unwrap_or(0);
         if n == 0 {
             return Err((StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))));
         }
@@ -1082,7 +1294,7 @@ async fn list_tasks(State(state): State<AppState>) -> Json<Value> {
         .prepare("SELECT * FROM tasks ORDER BY updated_at DESC LIMIT 50")
         .expect("prepare");
     let tasks: Vec<Task> = stmt
-        .query_map([], |r| task_from_row(r))
+        .query_map([], task_from_row)
         .expect("query")
         .filter_map(|r| r.ok())
         .collect();
@@ -1102,7 +1314,7 @@ async fn run_diagnostics(State(state): State<AppState>) -> Json<Value> {
             .collect();
         let mut stmt = conn.prepare("SELECT * FROM proxies").expect("prepare");
         let prxs: Vec<Proxy> = stmt
-            .query_map([], |r| proxy_from_row(r))
+            .query_map([], proxy_from_row)
             .expect("query")
             .filter_map(|r| r.ok())
             .collect();
@@ -1119,7 +1331,11 @@ async fn run_diagnostics(State(state): State<AppState>) -> Json<Value> {
             .build()
             .expect("client");
         match client.get("https://app.devin.ai/").send() {
-            Ok(r) => (r.status().is_success(), t0.elapsed().as_millis() as u64, format!("HTTP {}", r.status())),
+            Ok(r) => (
+                r.status().is_success(),
+                t0.elapsed().as_millis() as u64,
+                format!("HTTP {}", r.status()),
+            ),
             Err(e) => (false, 0, e.to_string()),
         }
     })
@@ -1138,7 +1354,10 @@ async fn run_diagnostics(State(state): State<AppState>) -> Json<Value> {
             .timeout(std::time::Duration::from_secs(10))
             .build()
             .expect("client");
-        match client.get("https://app.devin.ai/api/billing/subscription").send() {
+        match client
+            .get("https://app.devin.ai/api/billing/subscription")
+            .send()
+        {
             Ok(r) => (r.status().as_u16() == 401, "reachable (auth-gated)".into()),
             Err(e) => (false, e.to_string()),
         }
@@ -1155,7 +1374,8 @@ async fn run_diagnostics(State(state): State<AppState>) -> Json<Value> {
     // 3. local database
     let db_ok = {
         let conn = state.lock().unwrap();
-        conn.query_row("SELECT COUNT(1) FROM accounts", [], |r| r.get::<_, i64>(0)).is_ok()
+        conn.query_row("SELECT COUNT(1) FROM accounts", [], |r| r.get::<_, i64>(0))
+            .is_ok()
     };
     checks.push(DiagResult {
         name: "sqlite".into(),
@@ -1170,7 +1390,9 @@ async fn run_diagnostics(State(state): State<AppState>) -> Json<Value> {
         let cookie = acc.session_token.clone().unwrap_or_default();
         let email = acc.email.clone();
         let res = tokio::task::spawn_blocking(move || {
-            devin_api::fetch_subscription(&cookie, None).map(|_| ()).map_err(|e| e.to_string())
+            devin_api::fetch_subscription(&cookie, None)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
         })
         .await
         .unwrap_or(Err("join error".into()));
@@ -1178,7 +1400,12 @@ async fn run_diagnostics(State(state): State<AppState>) -> Json<Value> {
             Ok(()) => (true, format!("{email}: session valid")),
             Err(e) => (false, format!("{email}: {e}")),
         };
-        checks.push(DiagResult { name: "session".into(), ok, latency_ms: None, detail });
+        checks.push(DiagResult {
+            name: "session".into(),
+            ok,
+            latency_ms: None,
+            detail,
+        });
     }
 
     // 5. webhook config present
@@ -1203,7 +1430,13 @@ async fn run_diagnostics(State(state): State<AppState>) -> Json<Value> {
     });
 
     let overall = checks.iter().all(|c| c.ok);
-    log_event(&state, if overall { "info" } else { "warn" }, "diagnose", None, "diagnostics run");
+    log_event(
+        &state,
+        if overall { "info" } else { "warn" },
+        "diagnose",
+        None,
+        "diagnostics run",
+    );
     Json(json!({ "overallOk": overall, "checks": checks }))
 }
 
@@ -1215,21 +1448,44 @@ struct ExportQuery {
     passphrase: Option<String>,
 }
 
-async fn export_accounts(State(state): State<AppState>, Query(q): Query<ExportQuery>) -> Json<Value> {
+async fn export_accounts(
+    State(state): State<AppState>,
+    Query(q): Query<ExportQuery>,
+) -> Json<Value> {
     let (accounts, groups, tags, proxies, hooks) = {
         let conn = state.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT * FROM accounts ORDER BY created_at").expect("prepare");
+        let mut stmt = conn
+            .prepare("SELECT * FROM accounts ORDER BY created_at")
+            .expect("prepare");
         let accounts: Vec<Account> = stmt
             .query_map([], |row| account_with_tags(&conn, row))
             .expect("query")
             .filter_map(|r| r.ok())
             .collect();
-        let mut stmt = conn.prepare("SELECT * FROM groups ORDER BY sort_order").expect("prepare");
-        let groups: Vec<Group> = stmt.query_map([], |r| group_from_row(r)).expect("query").filter_map(|r| r.ok()).collect();
-        let mut stmt = conn.prepare("SELECT * FROM tags ORDER BY name").expect("prepare");
-        let tags: Vec<Tag> = stmt.query_map([], |r| tag_from_row(r)).expect("query").filter_map(|r| r.ok()).collect();
-        let mut stmt = conn.prepare("SELECT * FROM proxies ORDER BY created_at").expect("prepare");
-        let proxies: Vec<Proxy> = stmt.query_map([], |r| proxy_from_row(r)).expect("query").filter_map(|r| r.ok()).collect();
+        let mut stmt = conn
+            .prepare("SELECT * FROM groups ORDER BY sort_order")
+            .expect("prepare");
+        let groups: Vec<Group> = stmt
+            .query_map([], group_from_row)
+            .expect("query")
+            .filter_map(|r| r.ok())
+            .collect();
+        let mut stmt = conn
+            .prepare("SELECT * FROM tags ORDER BY name")
+            .expect("prepare");
+        let tags: Vec<Tag> = stmt
+            .query_map([], tag_from_row)
+            .expect("query")
+            .filter_map(|r| r.ok())
+            .collect();
+        let mut stmt = conn
+            .prepare("SELECT * FROM proxies ORDER BY created_at")
+            .expect("prepare");
+        let proxies: Vec<Proxy> = stmt
+            .query_map([], proxy_from_row)
+            .expect("query")
+            .filter_map(|r| r.ok())
+            .collect();
         let hooks = list_webhook_rows(&conn);
         (accounts, groups, tags, proxies, hooks)
     };
@@ -1257,10 +1513,7 @@ async fn export_accounts(State(state): State<AppState>, Query(q): Query<ExportQu
     }
 }
 
-async fn import_accounts(
-    State(state): State<AppState>,
-    Json(body): Json<Value>,
-) -> Json<Value> {
+async fn import_accounts(State(state): State<AppState>, Json(body): Json<Value>) -> Json<Value> {
     let items = body
         .pointer("/accounts")
         .and_then(|v| v.as_array())
@@ -1270,7 +1523,12 @@ async fn import_accounts(
     let mut failed = 0;
     let mut errors: Vec<String> = Vec::new();
     for (i, item) in items.iter().enumerate() {
-        let email = item.get("email").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let email = item
+            .get("email")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
         if email.is_empty() {
             failed += 1;
             errors.push(format!("#{}: missing email", i + 1));
@@ -1312,7 +1570,13 @@ async fn import_accounts(
             }
         }
     }
-    log_event(&state, "info", "import", None, &format!("imported {ok} accounts, {failed} failed"));
+    log_event(
+        &state,
+        "info",
+        "import",
+        None,
+        &format!("imported {ok} accounts, {failed} failed"),
+    );
     Json(json!({ "success": ok, "failed": failed, "errors": errors }))
 }
 
@@ -1330,22 +1594,37 @@ async fn import_config(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let raw = body.data.trim();
     if raw.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({ "error": "data is required" }))));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "data is required" })),
+        ));
     }
     let payload: Value = if raw.starts_with('{') {
-        serde_json::from_str(raw)
-            .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({ "error": format!("invalid JSON: {e}") }))))?
+        serde_json::from_str(raw).map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": format!("invalid JSON: {e}") })),
+            )
+        })?
     } else {
-        let blob = crate::b64_decode(raw)
-            .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({ "error": format!("invalid base64: {e}") }))))?;
-        let passphrase = body
-            .passphrase
-            .clone()
-            .ok_or((StatusCode::BAD_REQUEST, Json(json!({ "error": "passphrase required for encrypted import" }))))?;
+        let blob = crate::b64_decode(raw).map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": format!("invalid base64: {e}") })),
+            )
+        })?;
+        let passphrase = body.passphrase.clone().ok_or((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "passphrase required for encrypted import" })),
+        ))?;
         let plain = crypto::decrypt(&blob, &passphrase)
             .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))))?;
-        serde_json::from_slice(&plain)
-            .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({ "error": format!("invalid decrypted JSON: {e}") }))))?
+        serde_json::from_slice(&plain).map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": format!("invalid decrypted JSON: {e}") })),
+            )
+        })?
     };
 
     let mut counts = json!({});
@@ -1353,8 +1632,15 @@ async fn import_config(
     if let Some(accs) = payload.get("accounts").and_then(|v| v.as_array()) {
         let mut n = 0;
         for a in accs {
-            let email = a.get("email").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-            if email.is_empty() { continue; }
+            let email = a
+                .get("email")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if email.is_empty() {
+                continue;
+            }
             let id = uuid::Uuid::new_v4().to_string();
             let token = a
                 .get("sessionToken")
@@ -1402,7 +1688,9 @@ async fn import_config(
             let _ = conn.execute(
                 "INSERT OR IGNORE INTO tags(id, name, color) VALUES(?1,?2,?3)",
                 params![
-                    t.get("id").and_then(|v| v.as_str()).unwrap_or(&uuid::Uuid::new_v4().to_string()),
+                    t.get("id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(&uuid::Uuid::new_v4().to_string()),
                     t.get("name").and_then(|v| v.as_str()).unwrap_or("tag"),
                     t.get("color").and_then(|v| v.as_str()).unwrap_or("#5B8CFF"),
                 ],
@@ -1459,9 +1747,11 @@ async fn import_config(
 
 async fn list_groups(State(state): State<AppState>) -> Json<Value> {
     let conn = state.lock().unwrap();
-    let mut stmt = conn.prepare("SELECT * FROM groups ORDER BY sort_order, created_at").expect("prepare");
+    let mut stmt = conn
+        .prepare("SELECT * FROM groups ORDER BY sort_order, created_at")
+        .expect("prepare");
     let groups: Vec<Group> = stmt
-        .query_map([], |r| group_from_row(r))
+        .query_map([], group_from_row)
         .expect("query")
         .filter_map(|r| r.ok())
         .collect();
@@ -1481,7 +1771,13 @@ async fn create_group(
         )
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))))?;
     }
-    log_event(&state, "info", "group.create", None, &format!("created group {}", body.name));
+    log_event(
+        &state,
+        "info",
+        "group.create",
+        None,
+        &format!("created group {}", body.name),
+    );
     Ok(Json(json!({ "id": id })))
 }
 
@@ -1511,7 +1807,9 @@ async fn delete_group(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     {
         let conn = state.lock().unwrap();
-        let n = conn.execute("DELETE FROM groups WHERE id=?1", params![id]).unwrap_or(0);
+        let n = conn
+            .execute("DELETE FROM groups WHERE id=?1", params![id])
+            .unwrap_or(0);
         if n == 0 {
             return Err((StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))));
         }
@@ -1521,9 +1819,11 @@ async fn delete_group(
 
 async fn list_tags(State(state): State<AppState>) -> Json<Value> {
     let conn = state.lock().unwrap();
-    let mut stmt = conn.prepare("SELECT * FROM tags ORDER BY name").expect("prepare");
+    let mut stmt = conn
+        .prepare("SELECT * FROM tags ORDER BY name")
+        .expect("prepare");
     let tags: Vec<Tag> = stmt
-        .query_map([], |r| tag_from_row(r))
+        .query_map([], tag_from_row)
         .expect("query")
         .filter_map(|r| r.ok())
         .collect();
@@ -1541,9 +1841,20 @@ async fn create_tag(
             "INSERT INTO tags(id, name, color) VALUES(?1,?2,?3)",
             params![id, body.name.trim(), body.color],
         )
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))))?;
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": e.to_string() })),
+            )
+        })?;
     }
-    log_event(&state, "info", "tag.create", None, &format!("created tag {}", body.name));
+    log_event(
+        &state,
+        "info",
+        "tag.create",
+        None,
+        &format!("created tag {}", body.name),
+    );
     Ok(Json(json!({ "id": id })))
 }
 
@@ -1553,7 +1864,9 @@ async fn delete_tag(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     {
         let conn = state.lock().unwrap();
-        let n = conn.execute("DELETE FROM tags WHERE id=?1", params![id]).unwrap_or(0);
+        let n = conn
+            .execute("DELETE FROM tags WHERE id=?1", params![id])
+            .unwrap_or(0);
         if n == 0 {
             return Err((StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))));
         }
@@ -1604,7 +1917,9 @@ async fn clear_activity(State(state): State<AppState>) -> Json<Value> {
 
 async fn get_settings(State(state): State<AppState>) -> Json<Value> {
     let conn = state.lock().unwrap();
-    let mut stmt = conn.prepare("SELECT key, value FROM settings").expect("prepare");
+    let mut stmt = conn
+        .prepare("SELECT key, value FROM settings")
+        .expect("prepare");
     let map: serde_json::Map<String, Value> = stmt
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
         .expect("query")
@@ -1625,10 +1940,7 @@ async fn get_settings(State(state): State<AppState>) -> Json<Value> {
     Json(Value::Object(map))
 }
 
-async fn update_settings(
-    State(state): State<AppState>,
-    Json(body): Json<Value>,
-) -> Json<Value> {
+async fn update_settings(State(state): State<AppState>, Json(body): Json<Value>) -> Json<Value> {
     if let Value::Object(map) = body {
         let conn = state.lock().unwrap();
         for (k, v) in map {
@@ -1661,12 +1973,17 @@ pub async fn run_scheduler_cycle(state: &AppState) -> Json<Value> {
     let (enabled, auto_switch, check_secs): (bool, bool, i64) = {
         let conn = state.lock().unwrap();
         let g = |k: &str| -> Option<String> {
-            conn.query_row("SELECT value FROM settings WHERE key=?1", params![k], |r| r.get(0)).ok()
+            conn.query_row("SELECT value FROM settings WHERE key=?1", params![k], |r| {
+                r.get(0)
+            })
+            .ok()
         };
         (
             g("scheduler_enabled").map(|v| v == "true").unwrap_or(false),
             g("auto_switch").map(|v| v == "true").unwrap_or(false),
-            g("check_interval_secs").and_then(|v| v.parse().ok()).unwrap_or(0),
+            g("check_interval_secs")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
         )
     };
     let mut checked = 0;
@@ -1706,7 +2023,13 @@ pub async fn run_scheduler_cycle(state: &AppState) -> Json<Value> {
                 };
                 if let Some(next_id) = next {
                     let _ = switch_account(State(state.clone()), Path(next_id.clone())).await;
-                    log_event(state, "info", "scheduler.autoswitch", Some(&next_id), &format!("auto-switched from {old_id} ({status})"));
+                    log_event(
+                        state,
+                        "info",
+                        "scheduler.autoswitch",
+                        Some(&next_id),
+                        &format!("auto-switched from {old_id} ({status})"),
+                    );
                     switched = Some(next_id);
                 }
             }
@@ -1727,7 +2050,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/accounts/login-capture", post(login_capture))
         .route("/api/accounts/batch-login", post(batch_login_capture))
         .route("/api/stats", get(account_stats))
-        .route("/api/accounts/{id}", get(get_account).put(update_account).delete(delete_account))
+        .route(
+            "/api/accounts/{id}",
+            get(get_account).put(update_account).delete(delete_account),
+        )
         .route("/api/accounts/{id}/switch", post(switch_account))
         .route("/api/accounts/{id}/check", post(check_account))
         .route("/api/groups", get(list_groups).post(create_group))
@@ -1744,7 +2070,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/webhooks", get(list_webhooks).post(create_webhook))
         .route("/api/webhooks/{id}", delete(delete_webhook))
         .route("/api/webhooks/{id}/test", post(test_webhook))
-        .route("/api/machine-ids", get(list_machine_ids).post(create_machine_id))
+        .route(
+            "/api/machine-ids",
+            get(list_machine_ids).post(create_machine_id),
+        )
         .route("/api/machine-ids/{id}", delete(delete_machine_id))
         .route("/api/tasks", get(list_tasks))
         .route("/api/diagnostics", post(run_diagnostics))

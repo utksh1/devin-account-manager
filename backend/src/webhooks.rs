@@ -87,7 +87,8 @@ pub fn build_payload(hook: &Webhook, event: Event, title: &str, message: &str) -
                 let body = tpl
                     .replace("{{title}}", title)
                     .replace("{{message}}", message);
-                serde_json::from_str(&body).unwrap_or(json!({ "text": format!("{} — {}", title, message) }))
+                serde_json::from_str(&body)
+                    .unwrap_or(json!({ "text": format!("{} — {}", title, message) }))
             } else {
                 json!({ "title": title, "message": message, "level": event.as_str() })
             }
@@ -110,7 +111,7 @@ pub fn notify(
         }
         let payload = build_payload(hook, event, title, message);
         let url = if hook.kind == "telegram" {
-            let chat = hook.telegram_chat_id.clone().unwrap_or_default();
+            let _chat = hook.telegram_chat_id.clone().unwrap_or_default();
             format!("{}/sendMessage", hook.url)
         } else {
             hook.url.clone()

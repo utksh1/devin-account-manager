@@ -14,7 +14,7 @@ pub enum Strategy {
 }
 
 impl Strategy {
-    pub fn from_str(s: &str) -> Strategy {
+    pub fn parse(s: &str) -> Strategy {
         match s {
             "random" => Strategy::Random,
             "least_used" => Strategy::LeastUsed,
@@ -43,7 +43,11 @@ pub fn proxy_url(p: &Proxy) -> String {
 }
 
 /// Pick the next proxy by strategy from the enabled+alive list.
-pub fn pick<'a>(proxies: &'a [Proxy], strategy: Strategy, counter: &mut usize) -> Option<&'a Proxy> {
+pub fn pick<'a>(
+    proxies: &'a [Proxy],
+    strategy: Strategy,
+    counter: &mut usize,
+) -> Option<&'a Proxy> {
     let pool: Vec<&Proxy> = proxies
         .iter()
         .filter(|p| p.enabled && (p.status == "alive" || p.status == "untested"))
@@ -59,7 +63,11 @@ pub fn pick<'a>(proxies: &'a [Proxy], strategy: Strategy, counter: &mut usize) -
         }
         Strategy::Random => {
             let mut rng = rand::thread_rng();
-            pool.choose(&mut rng).map(|p| p.id.clone()).and(Some(usize::MAX)).map(|_| usize::MAX).unwrap_or(0)
+            pool.choose(&mut rng)
+                .map(|p| p.id.clone())
+                .and(Some(usize::MAX))
+                .map(|_| usize::MAX)
+                .unwrap_or(0)
         }
         Strategy::LeastUsed => pool
             .iter()
@@ -110,7 +118,9 @@ pub fn validate(p: &Proxy) -> (bool, Option<u64>, Option<String>) {
 pub fn generate_machine_id() -> String {
     use rand::Rng;
     let mut rng = rand::thread_rng();
-    (0..64).map(|_| format!("{:x}", rng.gen_range(0..16))).collect()
+    (0..64)
+        .map(|_| format!("{:x}", rng.gen_range(0..16)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -158,8 +168,13 @@ mod tests {
         let mut counter = 0;
         let picked = pick(&proxies, Strategy::RoundRobin, &mut counter).unwrap();
         assert_eq!(picked.id, "a"); // only 'a' qualifies
-        // repeated picks stay on 'a' (single-element pool)
-        assert_eq!(pick(&proxies, Strategy::RoundRobin, &mut counter).unwrap().id, "a");
+                                    // repeated picks stay on 'a' (single-element pool)
+        assert_eq!(
+            pick(&proxies, Strategy::RoundRobin, &mut counter)
+                .unwrap()
+                .id,
+            "a"
+        );
     }
 
     #[test]
@@ -170,7 +185,12 @@ mod tests {
         ];
         let mut counter = 0;
         let ids: Vec<&str> = (0..4)
-            .map(|_| pick(&proxies, Strategy::RoundRobin, &mut counter).unwrap().id.as_str())
+            .map(|_| {
+                pick(&proxies, Strategy::RoundRobin, &mut counter)
+                    .unwrap()
+                    .id
+                    .as_str()
+            })
             .collect();
         assert_eq!(ids, vec!["a", "b", "a", "b"]);
     }
@@ -182,7 +202,12 @@ mod tests {
             mk_proxy("b", "alive", 1, true),
         ];
         let mut counter = 0;
-        assert_eq!(pick(&proxies, Strategy::LeastUsed, &mut counter).unwrap().id, "b");
+        assert_eq!(
+            pick(&proxies, Strategy::LeastUsed, &mut counter)
+                .unwrap()
+                .id,
+            "b"
+        );
     }
 
     #[test]
@@ -194,9 +219,9 @@ mod tests {
     #[test]
     fn strategy_roundtrip() {
         for s in ["round_robin", "random", "least_used", "first_alive"] {
-            assert_eq!(Strategy::from_str(s).as_str(), s);
+            assert_eq!(Strategy::parse(s).as_str(), s);
         }
-        assert_eq!(Strategy::from_str("bogus").as_str(), "round_robin");
+        assert_eq!(Strategy::parse("bogus").as_str(), "round_robin");
     }
 
     #[test]

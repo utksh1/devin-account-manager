@@ -4,8 +4,8 @@
 //! through the real handler path — we assert only the DB/local behavior).
 
 use axum::body::Body;
-use devin_account_manager::{build_app, db};
 use axum::http::{Request, StatusCode};
+use devin_account_manager::{build_app, db};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -22,7 +22,12 @@ async fn make_app() -> (axum::Router, AppState) {
     (app, state)
 }
 
-async fn req(app: &axum::Router, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+async fn req(
+    app: &axum::Router,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
     let request = match body {
         Some(b) => Request::builder()
             .method(method)
@@ -30,7 +35,11 @@ async fn req(app: &axum::Router, method: &str, path: &str, body: Option<Value>) 
             .header("content-type", "application/json")
             .body(Body::from(serde_json::to_string(&b).unwrap()))
             .unwrap(),
-        None => Request::builder().method(method).uri(path).body(Body::empty()).unwrap(),
+        None => Request::builder()
+            .method(method)
+            .uri(path)
+            .body(Body::empty())
+            .unwrap(),
     };
     let response = app.clone().oneshot(request).await.unwrap();
     let status = response.status();
@@ -44,16 +53,28 @@ async fn account_crud_lifecycle() {
     let (app, _s) = make_app().await;
 
     // create
-    let (st, body) = req(&app, "POST", "/api/accounts", Some(json!({
-        "email": "alice@example.com", "nickname": "Alice", "sessionToken": "auth1=eyJabc"
-    }))).await;
+    let (st, body) = req(
+        &app,
+        "POST",
+        "/api/accounts",
+        Some(json!({
+            "email": "alice@example.com", "nickname": "Alice", "sessionToken": "auth1=eyJabc"
+        })),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK, "create: {body}");
     let id = body["account"]["id"].as_str().unwrap().to_string();
     assert_eq!(body["account"]["email"], "alice@example.com");
     assert_eq!(body["account"]["status"], "unknown");
 
     // duplicate rejected
-    let (st, dup) = req(&app, "POST", "/api/accounts", Some(json!({"email": "alice@example.com"}))).await;
+    let (st, dup) = req(
+        &app,
+        "POST",
+        "/api/accounts",
+        Some(json!({"email": "alice@example.com"})),
+    )
+    .await;
     assert_eq!(st, StatusCode::CONFLICT, "dup: {dup}");
 
     // list
@@ -69,7 +90,13 @@ async fn account_crud_lifecycle() {
     assert_eq!(stats["total"], 1);
 
     // update: rename + token
-    let (st, upd) = req(&app, "PUT", &format!("/api/accounts/{id}"), Some(json!({"nickname": "Alice2", "sessionToken": "auth1=new"}))).await;
+    let (st, upd) = req(
+        &app,
+        "PUT",
+        &format!("/api/accounts/{id}"),
+        Some(json!({"nickname": "Alice2", "sessionToken": "auth1=new"})),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK, "upd: {upd}");
     assert_eq!(upd["account"]["nickname"], "Alice2");
 
@@ -89,18 +116,36 @@ async fn account_crud_lifecycle() {
 async fn groups_and_tags_flow() {
     let (app, _) = make_app().await;
 
-    let (st, g) = req(&app, "POST", "/api/groups", Some(json!({"name": "Work", "color": "#5B8CFF"}))).await;
+    let (st, g) = req(
+        &app,
+        "POST",
+        "/api/groups",
+        Some(json!({"name": "Work", "color": "#5B8CFF"})),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK, "group: {g}");
     let gid = g["id"].as_str().unwrap().to_string();
 
-    let (st, t) = req(&app, "POST", "/api/tags", Some(json!({"name": "vip", "color": "#22C55E"}))).await;
+    let (st, t) = req(
+        &app,
+        "POST",
+        "/api/tags",
+        Some(json!({"name": "vip", "color": "#22C55E"})),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK);
     let tid = t["id"].as_str().unwrap().to_string();
 
     // account with group + tags
-    let (_, acc) = req(&app, "POST", "/api/accounts", Some(json!({
-        "email": "bob@example.com", "groupId": gid, "tags": [tid]
-    }))).await;
+    let (_, acc) = req(
+        &app,
+        "POST",
+        "/api/accounts",
+        Some(json!({
+            "email": "bob@example.com", "groupId": gid, "tags": [tid]
+        })),
+    )
+    .await;
     let aid = acc["account"]["id"].as_str().unwrap().to_string();
     assert_eq!(acc["account"]["tags"].as_array().unwrap().len(), 1);
 
@@ -111,7 +156,13 @@ async fn groups_and_tags_flow() {
     assert_eq!(tags["tags"].as_array().unwrap().len(), 1);
 
     // update group
-    let (st, _) = req(&app, "PUT", &format!("/api/groups/{gid}"), Some(json!({"name": "Work2"}))).await;
+    let (st, _) = req(
+        &app,
+        "PUT",
+        &format!("/api/groups/{gid}"),
+        Some(json!({"name": "Work2"})),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK);
 
     // delete tag + group (account survives)
@@ -127,13 +178,19 @@ async fn groups_and_tags_flow() {
 async fn import_export_roundtrip() {
     let (app, _) = make_app().await;
 
-    let (st, imp) = req(&app, "POST", "/api/accounts/import", Some(json!({
-        "accounts": [
-            {"email": "a@x.io", "sessionToken": "auth1=aaa"},
-            {"email": "b@x.io", "sessionToken": "auth1=bbb"},
-            {}
-        ]
-    }))).await;
+    let (st, imp) = req(
+        &app,
+        "POST",
+        "/api/accounts/import",
+        Some(json!({
+            "accounts": [
+                {"email": "a@x.io", "sessionToken": "auth1=aaa"},
+                {"email": "b@x.io", "sessionToken": "auth1=bbb"},
+                {}
+            ]
+        })),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK, "imp: {imp}");
     assert_eq!(imp["success"], 2);
     assert_eq!(imp["failed"], 1);
@@ -155,7 +212,8 @@ async fn import_export_roundtrip() {
         "POST",
         "/api/accounts/config-import",
         Some(json!({"data": config.to_string()})),
-    ).await;
+    )
+    .await;
     assert_eq!(st, StatusCode::OK, "ci: {ci}");
     assert_eq!(ci["counts"]["accounts"], 1);
     assert_eq!(ci["counts"]["proxies"], 1);
@@ -169,14 +227,26 @@ async fn import_export_roundtrip() {
 async fn proxies_crud_and_pick() {
     let (app, _) = make_app().await;
 
-    let (st, p1) = req(&app, "POST", "/api/proxies", Some(json!({
-        "host": "127.0.0.1", "port": 8080, "protocol": "http", "label": "local"
-    }))).await;
+    let (st, p1) = req(
+        &app,
+        "POST",
+        "/api/proxies",
+        Some(json!({
+            "host": "127.0.0.1", "port": 8080, "protocol": "http", "label": "local"
+        })),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK, "p1: {p1}");
     let pid = p1["id"].as_str().unwrap().to_string();
 
     // validation rejects empty host
-    let (st, bad) = req(&app, "POST", "/api/proxies", Some(json!({"host": "", "port": 0}))).await;
+    let (st, bad) = req(
+        &app,
+        "POST",
+        "/api/proxies",
+        Some(json!({"host": "", "port": 0})),
+    )
+    .await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "bad: {bad}");
 
     let (_, list) = req(&app, "GET", "/api/proxies", None).await;
@@ -208,7 +278,13 @@ async fn webhooks_crud_and_templates() {
     let (app, _) = make_app().await;
 
     // invalid webhook rejected
-    let (st, bad) = req(&app, "POST", "/api/webhooks", Some(json!({"kind": "", "url": ""}))).await;
+    let (st, bad) = req(
+        &app,
+        "POST",
+        "/api/webhooks",
+        Some(json!({"kind": "", "url": ""})),
+    )
+    .await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "bad: {bad}");
 
     let (st, w) = req(&app, "POST", "/api/webhooks", Some(json!({
@@ -224,7 +300,13 @@ async fn webhooks_crud_and_templates() {
     assert_eq!(list["events"].as_array().unwrap().len(), 7);
 
     // test send hits the real URL and fails → recorded, non-fatal
-    let (st, test) = req(&app, "POST", &format!("/api/webhooks/{wid}/test"), Some(json!({"message": "hello"}))).await;
+    let (st, test) = req(
+        &app,
+        "POST",
+        &format!("/api/webhooks/{wid}/test"),
+        Some(json!({"message": "hello"})),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK, "test: {test}");
     assert!(test["detail"].is_string());
 
@@ -238,17 +320,35 @@ async fn machine_ids_flow() {
     let (app, _) = make_app().await;
 
     // generated
-    let (st, m) = req(&app, "POST", "/api/machine-ids", Some(json!({"label": "gen"}))).await;
+    let (st, m) = req(
+        &app,
+        "POST",
+        "/api/machine-ids",
+        Some(json!({"label": "gen"})),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK, "m: {m}");
     let mid = m["id"].as_str().unwrap().to_string();
     assert_eq!(m["value"].as_str().unwrap().len(), 64);
 
     // custom value bound to an account
-    let (_, acc) = req(&app, "POST", "/api/accounts", Some(json!({"email": "z@x.io"}))).await;
+    let (_, acc) = req(
+        &app,
+        "POST",
+        "/api/accounts",
+        Some(json!({"email": "z@x.io"})),
+    )
+    .await;
     let aid = acc["account"]["id"].as_str().unwrap().to_string();
-    let (st, m2) = req(&app, "POST", "/api/machine-ids", Some(json!({
-        "value": "0123456789abcdef" , "bindAccountId": aid
-    }))).await;
+    let (st, m2) = req(
+        &app,
+        "POST",
+        "/api/machine-ids",
+        Some(json!({
+            "value": "0123456789abcdef" , "bindAccountId": aid
+        })),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK, "m2: {m2}");
     let (_, one) = req(&app, "GET", &format!("/api/accounts/{aid}"), None).await;
     assert_eq!(one["account"]["machineId"], "0123456789abcdef");
@@ -269,23 +369,41 @@ async fn settings_and_activity() {
     assert_eq!(before["theme"], "blue");
     assert_eq!(before["dark_mode"], false);
 
-    let (st, _) = req(&app, "PUT", "/api/settings", Some(json!({"dark_mode": true, "theme": "violet"}))).await;
+    let (st, _) = req(
+        &app,
+        "PUT",
+        "/api/settings",
+        Some(json!({"dark_mode": true, "theme": "violet"})),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK);
     let (_, after) = req(&app, "GET", "/api/settings", None).await;
     assert_eq!(after["dark_mode"], true);
     assert_eq!(after["theme"], "violet");
 
     // settings trigger key is not persisted
-    let _ = req(&app, "PUT", "/api/settings", Some(json!({"clearActivity": 1}))).await;
+    let _ = req(
+        &app,
+        "PUT",
+        "/api/settings",
+        Some(json!({"clearActivity": 1})),
+    )
+    .await;
     let (_, s2) = req(&app, "GET", "/api/settings", None).await;
     assert!(s2.get("clearActivity").is_none());
 
     // activity accumulates and filters
-    let (_, _) = req(&app, "POST", "/api/accounts", Some(json!({"email": "act@x.io"}))).await;
+    let (_, _) = req(
+        &app,
+        "POST",
+        "/api/accounts",
+        Some(json!({"email": "act@x.io"})),
+    )
+    .await;
     let (_, act) = req(&app, "GET", "/api/activity", None).await;
-    assert!(act["activity"].as_array().unwrap().len() >= 1);
+    assert!(!act["activity"].as_array().unwrap().is_empty());
     let (_, filt) = req(&app, "GET", "/api/activity?event=account.add", None).await;
-    assert!(filt["activity"].as_array().unwrap().len() >= 1);
+    assert!(!filt["activity"].as_array().unwrap().is_empty());
     let (_, none) = req(&app, "GET", "/api/activity?event=nope", None).await;
     assert_eq!(none["activity"].as_array().unwrap().len(), 0);
 
@@ -301,25 +419,43 @@ async fn login_capture_with_token_only() {
     let (app, _) = make_app().await;
 
     // no password, token supplied → stored directly (normalized)
-    let (st, body) = req(&app, "POST", "/api/accounts/login-capture", Some(json!({
-        "email": "lc@x.io", "sessionToken": "auth1=deadbeef; Path=/; HttpOnly"
-    }))).await;
+    let (st, body) = req(
+        &app,
+        "POST",
+        "/api/accounts/login-capture",
+        Some(json!({
+            "email": "lc@x.io", "sessionToken": "auth1=deadbeef; Path=/; HttpOnly"
+        })),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK, "lc: {body}");
     assert_eq!(body["account"]["sessionToken"], "deadbeef");
 
     // no password, no token → 400 with loginError
-    let (st, err) = req(&app, "POST", "/api/accounts/login-capture", Some(json!({"email": "lc2@x.io"}))).await;
+    let (st, err) = req(
+        &app,
+        "POST",
+        "/api/accounts/login-capture",
+        Some(json!({"email": "lc2@x.io"})),
+    )
+    .await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "err: {err}");
     assert!(err["loginError"].is_string());
 
     // batch: token-only entries work
-    let (st, batch) = req(&app, "POST", "/api/accounts/batch-login", Some(json!({
-        "accounts": [
-            {"email": "bl1@x.io", "sessionToken": "auth1=tok1"},
-            {"email": "bl2@x.io", "sessionToken": "auth1=tok2"},
-            {"email": "bl3@x.io"}
-        ]
-    }))).await;
+    let (st, batch) = req(
+        &app,
+        "POST",
+        "/api/accounts/batch-login",
+        Some(json!({
+            "accounts": [
+                {"email": "bl1@x.io", "sessionToken": "auth1=tok1"},
+                {"email": "bl2@x.io", "sessionToken": "auth1=tok2"},
+                {"email": "bl3@x.io"}
+            ]
+        })),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK, "batch: {batch}");
     assert_eq!(batch["success"], 2);
     assert_eq!(batch["failed"], 1);
@@ -335,9 +471,15 @@ async fn login_capture_with_token_only() {
 async fn check_account_marks_invalid_token() {
     let (app, _) = make_app().await;
 
-    let (_, acc) = req(&app, "POST", "/api/accounts", Some(json!({
-        "email": "chk@x.io", "sessionToken": "auth1=definitely-not-real"
-    }))).await;
+    let (_, acc) = req(
+        &app,
+        "POST",
+        "/api/accounts",
+        Some(json!({
+            "email": "chk@x.io", "sessionToken": "auth1=definitely-not-real"
+        })),
+    )
+    .await;
     let id = acc["account"]["id"].as_str().unwrap().to_string();
 
     // Real network call to app.devin.ai → 401 → account marked expired
@@ -351,7 +493,13 @@ async fn check_account_marks_invalid_token() {
     assert!(res["account"]["lastError"].is_string());
 
     // no token stored → error status without network
-    let (_, acc2) = req(&app, "POST", "/api/accounts", Some(json!({"email": "noTok@x.io"}))).await;
+    let (_, acc2) = req(
+        &app,
+        "POST",
+        "/api/accounts",
+        Some(json!({"email": "noTok@x.io"})),
+    )
+    .await;
     let id2 = acc2["account"]["id"].as_str().unwrap().to_string();
     let (_, res2) = req(&app, "POST", &format!("/api/accounts/{id2}/check"), None).await;
     assert_eq!(res2["error"], "no session token stored");
@@ -361,7 +509,13 @@ async fn check_account_marks_invalid_token() {
 async fn scheduler_tick_noop_when_disabled() {
     let (app, _) = make_app().await;
 
-    let (_, acc) = req(&app, "POST", "/api/accounts", Some(json!({"email": "sch@x.io"}))).await;
+    let (_, acc) = req(
+        &app,
+        "POST",
+        "/api/accounts",
+        Some(json!({"email": "sch@x.io"})),
+    )
+    .await;
     let _ = acc;
     // scheduler disabled by default (check_interval_secs=0, scheduler_enabled=false)
     let (st, res) = req(&app, "POST", "/api/scheduler/tick", None).await;
@@ -392,15 +546,33 @@ async fn encrypted_export_import_roundtrip() {
     let (app, _) = make_app().await;
 
     // seed data
-    req(&app, "POST", "/api/accounts", Some(json!({"email": "enc@x.io", "sessionToken": "auth1=zzz"}))).await;
-    req(&app, "POST", "/api/groups", Some(json!({"name": "EncGroup"}))).await;
+    req(
+        &app,
+        "POST",
+        "/api/accounts",
+        Some(json!({"email": "enc@x.io", "sessionToken": "auth1=zzz"})),
+    )
+    .await;
+    req(
+        &app,
+        "POST",
+        "/api/groups",
+        Some(json!({"name": "EncGroup"})),
+    )
+    .await;
 
     // plain export
     let (_, plain) = req(&app, "GET", "/api/accounts/export", None).await;
     assert!(plain.get("encrypted").is_none());
 
     // encrypted export
-    let (_, enc) = req(&app, "GET", "/api/accounts/export?passphrase=secret123", None).await;
+    let (_, enc) = req(
+        &app,
+        "GET",
+        "/api/accounts/export?passphrase=secret123",
+        None,
+    )
+    .await;
     assert_eq!(enc["encrypted"], true);
     let blob_b64 = enc["data"].as_str().unwrap().to_string();
     assert!(blob_b64.len() > 50);
@@ -412,7 +584,8 @@ async fn encrypted_export_import_roundtrip() {
         "POST",
         "/api/accounts/config-import",
         Some(json!({"data": blob_b64, "passphrase": "wrong"})),
-    ).await;
+    )
+    .await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "err: {err}");
 
     // right passphrase restores everything
@@ -421,7 +594,8 @@ async fn encrypted_export_import_roundtrip() {
         "POST",
         "/api/accounts/config-import",
         Some(json!({"data": blob_b64, "passphrase": "secret123"})),
-    ).await;
+    )
+    .await;
     assert_eq!(st, StatusCode::OK, "ok: {ok}");
     assert_eq!(ok["counts"]["accounts"], 1);
     assert_eq!(ok["counts"]["groups"], 1);

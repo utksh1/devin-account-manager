@@ -227,12 +227,24 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let conn = init_db(&dir.join("t.db")).unwrap();
         for table in [
-            "accounts", "groups", "tags", "account_tags", "activity_log", "settings",
-            "proxies", "webhooks", "machine_ids", "tasks", "meta",
+            "accounts",
+            "groups",
+            "tags",
+            "account_tags",
+            "activity_log",
+            "settings",
+            "proxies",
+            "webhooks",
+            "machine_ids",
+            "tasks",
+            "meta",
         ] {
             let n: i64 = conn
                 .query_row(
-                    &format!("SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='{}'", table),
+                    &format!(
+                        "SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='{}'",
+                        table
+                    ),
                     [],
                     |r| r.get(0),
                 )
@@ -252,7 +264,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let conn = init_db(&dir.join("t.db")).unwrap();
         let theme: String = conn
-            .query_row("SELECT value FROM settings WHERE key='theme'", [], |r| r.get(0))
+            .query_row("SELECT value FROM settings WHERE key='theme'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(theme, "blue");
         let _ = std::fs::remove_dir_all(&dir);

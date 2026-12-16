@@ -30,11 +30,16 @@ pub fn encrypt(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>, String> {
     rand::thread_rng().fill_bytes(&mut nonce_bytes);
 
     let key = derive_key(passphrase, &salt);
-    let cipher =
-        Aes256Gcm::new_from_slice(&key).map_err(|e| format!("key init: {e}"))?;
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| format!("key init: {e}"))?;
     let nonce = Nonce::from_slice(&nonce_bytes);
     let ct = cipher
-        .encrypt(nonce, Payload { msg: plaintext, aad: &[] })
+        .encrypt(
+            nonce,
+            Payload {
+                msg: plaintext,
+                aad: &[],
+            },
+        )
         .map_err(|e| format!("encrypt: {e}"))?;
 
     let mut out = Vec::with_capacity(MAGIC.len() + SALT_LEN + NONCE_LEN + ct.len());
@@ -58,8 +63,7 @@ pub fn decrypt(blob: &[u8], passphrase: &str) -> Result<Vec<u8>, String> {
     let ct = &blob[MAGIC.len() + SALT_LEN + NONCE_LEN..];
 
     let key = derive_key(passphrase, salt);
-    let cipher =
-        Aes256Gcm::new_from_slice(&key).map_err(|e| format!("key init: {e}"))?;
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| format!("key init: {e}"))?;
     let nonce = Nonce::from_slice(nonce_bytes);
     let pt = cipher
         .decrypt(nonce, Payload { msg: ct, aad: &[] })

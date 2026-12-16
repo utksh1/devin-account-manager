@@ -76,7 +76,7 @@ async fn run_scheduler(state: AppState) {
             .filter(|secs: &u64| *secs >= 60)
             .unwrap_or(0)
         };
-        if interval > 0 && tick % interval == 0 {
+        if interval > 0 && tick.is_multiple_of(interval) {
             tracing::info!("scheduler tick: checking accounts");
             let _ = api::run_scheduler_cycle(&state).await;
         }

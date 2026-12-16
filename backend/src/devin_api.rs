@@ -51,33 +51,16 @@ pub fn http_client(cookie: Option<&str>, proxy_url: Option<&str>) -> Client {
     b.build().expect("reqwest client")
 }
 
-fn check_auth(resp: &reqwest::blocking::Response, body: &Value) -> Result<(), DevinError> {
-    let status = resp.status().as_u16();
-    if status == 401 || status == 403 {
-        return Err(DevinError::Unauthorized(
-            body.pointer("/detail")
-                .and_then(|v| v.as_str())
-                .unwrap_or("session expired")
-                .to_string(),
-        ));
-    }
-    if !resp.status().is_success() {
-        return Err(DevinError::Network(format!("HTTP {}", resp.status())));
-    }
-    Ok(())
-}
-
 /// GET /api/personal-analytics/usage-limit with the account's cookie.
 pub fn fetch_usage(cookie: &str, proxy_url: Option<&str>) -> Result<Value, DevinError> {
-    let url = format!("{DEVIN_APP_BASE}/api/personal-analytics/usage-limit?include_unlimited_usage=true");
+    let url =
+        format!("{DEVIN_APP_BASE}/api/personal-analytics/usage-limit?include_unlimited_usage=true");
     let resp = http_client(Some(cookie), proxy_url)
         .get(&url)
         .send()
         .map_err(|e| DevinError::Network(e.to_string()))?;
     let status = resp.status();
-    let body: Value = resp
-        .json()
-        .map_err(|e| DevinError::Parse(e.to_string()))?;
+    let body: Value = resp.json().map_err(|e| DevinError::Parse(e.to_string()))?;
     if status.as_u16() == 401 || status.as_u16() == 403 {
         return Err(DevinError::Unauthorized(
             body.pointer("/detail")
@@ -100,9 +83,7 @@ pub fn fetch_subscription(cookie: &str, proxy_url: Option<&str>) -> Result<Value
         .send()
         .map_err(|e| DevinError::Network(e.to_string()))?;
     let status = resp.status();
-    let body: Value = resp
-        .json()
-        .map_err(|e| DevinError::Parse(e.to_string()))?;
+    let body: Value = resp.json().map_err(|e| DevinError::Parse(e.to_string()))?;
     if status.as_u16() == 401 || status.as_u16() == 403 {
         return Err(DevinError::Unauthorized(
             body.pointer("/detail")
@@ -149,9 +130,7 @@ pub fn password_login(
                 .join("; "),
         )
     };
-    let body: Value = resp
-        .json()
-        .map_err(|e| DevinError::Parse(e.to_string()))?;
+    let body: Value = resp.json().map_err(|e| DevinError::Parse(e.to_string()))?;
     if status.as_u16() == 401 {
         let msg = body
             .pointer("/detail")
