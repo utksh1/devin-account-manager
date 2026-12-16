@@ -1,0 +1,23 @@
+# Rust
+backend/target/
+backend/package/
+backend/dist/
+backend/devin_accounts.db*
+backend/devin_accounts.db
+
+# Node
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+
+# Local data & env
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.log
