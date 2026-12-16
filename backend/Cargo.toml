@@ -7,11 +7,11 @@ license = "AGPL-3.0"
 
 [lib]
 name = "devin_account_manager"
-path = "src/main.rs"
+path = "src/lib.rs"
 
 [[bin]]
 name = "devin-account-manager"
-path = "src/main.rs"
+path = "src/bin/main.rs"
 
 [dependencies]
 axum = { version = "0.8", features = ["macros"] }
