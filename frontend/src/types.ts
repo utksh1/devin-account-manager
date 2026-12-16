@@ -166,6 +166,7 @@ export interface DiagnosticsReport {
 export type PageType =
   | 'home'
   | 'accounts'
+  | 'registration'
   | 'proxies'
   | 'webhooks'
   | 'machineIds'

@@ -60,7 +60,7 @@ async function main() {
   try {
     // ---- 1. app loads with sidebar ----
     await page.goto(BASE, { waitUntil: 'networkidle' })
-    const navLabels = ['Home', 'Accounts', 'Proxies', 'Webhooks', 'Machine IDs', 'Activity', 'Tasks', 'Diagnostics', 'Settings', 'About']
+    const navLabels = ['Home', 'Accounts', 'Registration', 'Proxies', 'Webhooks', 'Machine IDs', 'Logs', 'Tasks', 'Diagnostics', 'Settings', 'About']
     for (const label of navLabels) {
       const visible = await page.getByRole('button', { name: new RegExp(label, 'i') }).first().isVisible().catch(() => false)
       if (visible) ok(`nav: ${label}`)
@@ -125,12 +125,12 @@ async function main() {
     else fail('machineIds: generated value shown', `got "${mid}"`)
     await page.screenshot({ path: '/tmp/render/e2e-05-machineids.png' })
 
-    // ---- 8. activity ----
-    await page.getByRole('button', { name: /^Activity$/i }).click()
+    // ---- 8. logs ----
+    await page.getByRole('button', { name: /^Logs$/i }).click()
     await page.waitForSelector('text=account.add', { timeout: 5000 }).catch(() => {})
     const hasEvents = await page.getByText('added account').first().isVisible().catch(() => false)
-    if (hasEvents) ok('activity: events listed')
-    else fail('activity: events listed', 'no events')
+    if (hasEvents) ok('logs: events listed')
+    else fail('logs: events listed', 'no events')
 
     // ---- 9. diagnostics ----
     await page.getByRole('button', { name: /Diagnostics/i }).click()
@@ -148,6 +148,58 @@ async function main() {
     if (isDark) ok('theme: dark mode toggles')
     else fail('theme: dark mode toggles', 'html.dark missing')
     await page.screenshot({ path: '/tmp/render/e2e-07-dark.png' })
+
+    // ---- 11a. Registration page: single capture ----
+    await page.getByRole('button', { name: /Registration/i }).click()
+    await page.getByPlaceholder('you@example.com').fill('reg-e2e@devin.ai')
+    await page.locator('input[placeholder="auth1=eyJ… (from DevTools cookies)"]').fill('auth1=eyJregtoken')
+    await page.getByRole('button', { name: /Capture Session/i }).click()
+    await page.waitForSelector('text=Session captured for reg-e2e@devin.ai', { timeout: 5000 })
+    ok('registration: single capture success message')
+
+    // ---- 11b. Registration batch queue: parse + run ----
+    await page.getByRole('button', { name: /Batch queue/i }).click()
+    await page.locator('textarea').fill([
+      'batch1@x.io,auth1=eyJb1',
+      'not-an-email-line',
+      'batch2@x.io,pass123',
+    ].join('\n'))
+    // invalid line count shows before starting
+    await page.waitForSelector('text=unparsable line', { timeout: 3000 })
+    ok('registration: invalid lines flagged with line numbers')
+    const queued = await page.getByText(/valid account(s)? queued/).isVisible()
+    if (queued) ok('registration: valid accounts queued count')
+    else fail('registration: valid accounts queued count', 'queue summary missing')
+    await page.screenshot({ path: '/tmp/render/e2e-09-registration.png' })
+    await page.getByRole('button', { name: /Start Batch/i }).click()
+    await page.waitForSelector('text=captured', { timeout: 15000 })
+    ok('registration: batch results reported')
+    await page.screenshot({ path: '/tmp/render/e2e-10-batch.png' })
+
+    // ---- 11c. Logs page: filters ----
+    await page.getByRole('button', { name: /^Logs$/i }).click()
+    await page.waitForSelector('text=account.login', { timeout: 5000 })
+    ok('logs: login events listed')
+    await page.getByPlaceholder('Search message or event…').fill('reg-e2e')
+    await page.waitForTimeout(400)
+    const searchHits = await page.getByText('session captured for reg-e2e@devin.ai').first().isVisible()
+    if (searchHits) ok('logs: search narrows to match')
+    else fail('logs: search narrows to match', 'no hit for reg-e2e')
+    await page.getByPlaceholder('Search message or event…').fill('')
+    await page.getByRole('button', { name: /warn/i, exact: true }).first().click()
+    await page.waitForTimeout(400)
+    const warnOnly = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('.divide-y > div')]
+      return rows.length === 0 || rows.every((r) => r.textContent.includes('warn'))
+    })
+    if (warnOnly) ok('logs: level filter (warn only)')
+    else fail('logs: level filter', 'non-warn rows visible')
+    await page.getByRole('button', { name: /^all$/i }).first().click()
+    // live indicator present
+    const live = await page.getByText('Live').isVisible()
+    if (live) ok('logs: auto-refresh indicator (Live)')
+    else fail('logs: auto-refresh indicator', 'Live badge missing')
+    await page.screenshot({ path: '/tmp/render/e2e-11-logs.png' })
 
     // ---- 11. export API (via page context fetch, same-origin) ----
     const plain = await page.evaluate(() => fetch('/api/accounts/export').then((r) => r.json()))

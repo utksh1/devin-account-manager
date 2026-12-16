@@ -407,6 +407,15 @@ async fn settings_and_activity() {
     let (_, none) = req(&app, "GET", "/api/activity?event=nope", None).await;
     assert_eq!(none["activity"].as_array().unwrap().len(), 0);
 
+    // free-text search: matches message, case-insensitive substring
+    let (_, hits) = req(&app, "GET", "/api/activity?q=ACT@x.io", None).await;
+    assert!(!hits["activity"].as_array().unwrap().is_empty());
+    let (_, nohit) = req(&app, "GET", "/api/activity?q=zzz-no-such-thing", None).await;
+    assert_eq!(nohit["activity"].as_array().unwrap().len(), 0);
+    // search also matches the event column
+    let (_, evhits) = req(&app, "GET", "/api/activity?q=account.add", None).await;
+    assert!(!evhits["activity"].as_array().unwrap().is_empty());
+
     // clear
     let (st, _) = req(&app, "DELETE", "/api/activity", None).await;
     assert_eq!(st, StatusCode::OK);
@@ -601,4 +610,87 @@ async fn encrypted_export_import_roundtrip() {
     assert_eq!(ok["counts"]["groups"], 1);
     let (_, stats2) = req(&app2, "GET", "/api/stats", None).await;
     assert_eq!(stats2["total"], 1);
+}
+
+#[tokio::test]
+async fn registration_and_logs_flow() {
+    let (app, _) = make_app().await;
+
+    // --- registration: single token-only capture (normalized) ---
+    let (st, body) = req(
+        &app,
+        "POST",
+        "/api/accounts/login-capture",
+        Some(json!({
+            "email": "reg1@x.io", "sessionToken": "auth1=eyJtoken1; Path=/; HttpOnly"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "reg: {body}");
+    assert_eq!(body["account"]["sessionToken"], "eyJtoken1");
+
+    // --- registration: invalid line (no creds) rejected with loginError ---
+    let (st, err) = req(
+        &app,
+        "POST",
+        "/api/accounts/login-capture",
+        Some(json!({
+            "email": "reg2@x.io"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(err["loginError"].is_string());
+
+    // --- registration: batch with mixed validity ---
+    let (_, batch) = req(
+        &app,
+        "POST",
+        "/api/accounts/batch-login",
+        Some(json!({
+            "accounts": [
+                {"email": "reg3@x.io", "sessionToken": "auth1=tok3"},
+                {"email": "reg4@x.io", "sessionToken": "auth1=tok4"},
+                {"email": "reg5@x.io", "password": "somepass"}  // real login → will fail against Devin
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(batch["success"], 2); // token-only entries store fine
+    assert!(batch["failed"].as_i64().unwrap() >= 1); // live login fails (bogus creds)
+    assert!(!batch["errors"].as_array().unwrap().is_empty());
+
+    // --- logs: entries for the captures exist ---
+    let (_, act) = req(&app, "GET", "/api/activity?limit=200", None).await;
+    let entries = act["activity"].as_array().unwrap();
+    assert!(entries.iter().any(|e| e["event"] == "account.login"));
+    assert!(entries
+        .iter()
+        .any(|e| e["message"].as_str().unwrap_or("").contains("reg1@x.io")));
+
+    // --- logs: search filter narrows ---
+    let (_, hits) = req(&app, "GET", "/api/activity?q=reg1@x.io", None).await;
+    let hit_list = hits["activity"].as_array().unwrap();
+    assert!(!hit_list.is_empty());
+    assert!(hit_list.iter().all(|e| e["message"]
+        .as_str()
+        .unwrap_or("")
+        .to_lowercase()
+        .contains("reg1@x.io")));
+
+    // --- logs: level filter ---
+    let (_, warns) = req(&app, "GET", "/api/activity?level=warn", None).await;
+    assert!(warns["activity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e["level"] == "warn"));
+
+    // --- task center recorded the batch ---
+    let (_, tasks) = req(&app, "GET", "/api/tasks", None).await;
+    assert!(tasks["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["kind"] == "batch-login"));
 }

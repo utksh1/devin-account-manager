@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Home, Users, ScrollText, Settings, Info, ChevronRight, Activity,
-  Network, Bell, Fingerprint, ListTodo, Stethoscope,
+  Network, Bell, Fingerprint, ListTodo, Stethoscope, UserPlus,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store/useStore'
@@ -13,10 +13,11 @@ export type { PageType }
 const NAV_ITEMS: { id: PageType; label: string; icon: React.ElementType }[] = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'accounts', label: 'Accounts', icon: Users },
+  { id: 'registration', label: 'Registration', icon: UserPlus },
   { id: 'proxies', label: 'Proxies', icon: Network },
   { id: 'webhooks', label: 'Webhooks', icon: Bell },
   { id: 'machineIds', label: 'Machine IDs', icon: Fingerprint },
-  { id: 'activity', label: 'Activity', icon: ScrollText },
+  { id: 'activity', label: 'Logs', icon: ScrollText },
   { id: 'tasks', label: 'Tasks', icon: ListTodo },
   { id: 'diagnostics', label: 'Diagnostics', icon: Stethoscope },
   { id: 'settings', label: 'Settings', icon: Settings },

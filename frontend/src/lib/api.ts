@@ -96,8 +96,13 @@ export const api = {
   // ---- stats / activity / settings ----
   stats: () => req<Stats>('/api/stats'),
 
-  activity: (limit = 200) =>
-    req<{ activity: ActivityEntry[] }>(`/api/activity?limit=${limit}`).then((r) => r.activity),
+  activity: (limit = 200, opts?: { q?: string; level?: string; event?: string }) => {
+    const p = new URLSearchParams({ limit: String(limit) })
+    if (opts?.q) p.set('q', opts.q)
+    if (opts?.level && opts.level !== 'all') p.set('level', opts.level)
+    if (opts?.event) p.set('event', opts.event)
+    return req<{ activity: ActivityEntry[] }>(`/api/activity?${p}`).then((r) => r.activity)
+  },
 
   clearActivity: () => req<{ ok: boolean }>('/api/activity', { method: 'DELETE' }),
 

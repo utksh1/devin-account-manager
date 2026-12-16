@@ -42,11 +42,12 @@ interface Store {
   checkAccount: (id: string) => Promise<void>
   checkAll: () => Promise<{ done: number; failed: number }>
   refreshAll: () => Promise<void>
-  loadActivity: () => Promise<void>
+  loadActivity: (limit?: number) => Promise<void>
   clearActivity: () => Promise<void>
   loginCapture: (body: { email: string; password?: string; sessionToken?: string; nickname?: string; groupId?: string; proxyId?: string }) => Promise<Account>
   batchLoginCapture: (items: { email: string; password?: string; sessionToken?: string }[]) => Promise<{ success: number; failed: number; errors: string[] }>
   // groups/tags
+  loadGroups: () => Promise<void>
   createGroup: (body: { name: string; color?: string }) => Promise<void>
   removeGroup: (id: string) => Promise<void>
   createTag: (body: { name: string; color: string }) => Promise<void>
@@ -220,8 +221,8 @@ export const useStore = create<Store>((set, get) => ({
     }
   },
 
-  loadActivity: async () => {
-    const activity = await api.activity(200)
+  loadActivity: async (limit?: number) => {
+    const activity = await api.activity(limit ?? 500)
     set({ activity })
   },
 
@@ -241,6 +242,11 @@ export const useStore = create<Store>((set, get) => ({
     await get().loadAll()
     await get().loadTasks()
     return res
+  },
+
+  loadGroups: async () => {
+    const groups = await api.listGroups()
+    set({ groups })
   },
 
   createGroup: async (body) => {

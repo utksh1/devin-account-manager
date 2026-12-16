@@ -1879,6 +1879,8 @@ struct ActivityQuery {
     limit: Option<i64>,
     event: Option<String>,
     level: Option<String>,
+    /// free-text search across message and event
+    q: Option<String>,
 }
 
 async fn list_activity(
@@ -1887,11 +1889,19 @@ async fn list_activity(
 ) -> Json<Value> {
     let conn = state.lock().unwrap();
     let limit = q.limit.unwrap_or(200).min(1000);
+    // q matches message or event, case-insensitive LIKE
+    let like = q.q.as_ref().map(|s| format!("%{}%", s.trim()));
     let mut stmt = conn
-        .prepare("SELECT * FROM activity_log WHERE (?1 IS NULL OR event=?1) AND (?2 IS NULL OR level=?2) ORDER BY id DESC LIMIT ?3")
+        .prepare(
+            "SELECT * FROM activity_log
+             WHERE (?1 IS NULL OR event=?1)
+               AND (?2 IS NULL OR level=?2)
+               AND (?3 IS NULL OR message LIKE ?3 ESCAPE '\\' OR event LIKE ?3 ESCAPE '\\')
+             ORDER BY id DESC LIMIT ?4",
+        )
         .expect("prepare");
     let entries: Vec<ActivityEntry> = stmt
-        .query_map(params![q.event, q.level, limit], |r| {
+        .query_map(params![q.event, q.level, like, limit], |r| {
             Ok(ActivityEntry {
                 id: r.get("id")?,
                 ts: r.get("ts")?,

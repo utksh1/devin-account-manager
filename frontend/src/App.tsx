@@ -4,10 +4,11 @@ import { Sidebar } from '@/components/layout/Sidebar'
 import { TitleBar } from '@/components/layout/TitleBar'
 import { HomePage } from '@/pages/HomePage'
 import { AccountsManager } from '@/pages/AccountsPage'
-import { ActivityPage } from '@/pages/ActivityPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { AboutPage } from '@/pages/AboutPage'
 import { ProxiesPage, WebhooksPage, MachineIdsPage, TasksPage, DiagnosticsPage } from '@/pages/FeaturesPages'
+import { RegistrationPage } from '@/pages/RegistrationPage'
+import { LogsPage } from '@/pages/LogsPage'
 import { useStore } from '@/store/useStore'
 import type { PageType } from '@/types'
 
@@ -44,6 +45,8 @@ export default function App() {
         return <HomePage onNavigate={(p) => setPage(p)} />
       case 'accounts':
         return <AccountsManager />
+      case 'registration':
+        return <RegistrationPage />
       case 'proxies':
         return <ProxiesPage />
       case 'webhooks':
@@ -55,7 +58,7 @@ export default function App() {
       case 'diagnostics':
         return <DiagnosticsPage />
       case 'activity':
-        return <ActivityPage />
+        return <LogsPage />
       case 'settings':
         return <SettingsPage />
       case 'about':

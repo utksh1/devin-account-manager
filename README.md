@@ -23,9 +23,15 @@ Environment variables: `DAM_PORT` (default 8787), `DAM_DATA_DIR` (default: curre
 
 ## Features
 
+### Registration (login-capture)
+- Dedicated **Registration** page with single-account and batch-queue modes
+- Single: email + password → authenticates via Devin's `auth1` endpoint and stores the resulting session automatically; `auth1` token fallback for cookie-paste workflows
+- Batch queue: paste lines of `email,password` · `email,auth1=…` · `email,password,auth1=…` (`#` comments skipped); invalid lines are flagged with line numbers before you run anything
+- Retry-failed reloads just the failed lines; per-account egress-proxy assignment; run history with progress in the Task Center
+- Batch results distinguish captured vs failed, with per-line error details
+
 ### Multi-account management
 - Add, edit, delete accounts; one-click switch of the active account (animated glow border)
-- **Login capture**: log in with email+password via Devin's `auth1` endpoint and store the resulting session automatically; batch variant takes `email,password` lines
 - Token-only import: paste the `auth1` cookie (raw, `auth1=…`, or full Cookie header — normalized automatically)
 - Plan + ACU usage check against `GET /api/personal-analytics/usage-limit` and `GET /api/billing/subscription`
 - Groups (colored) and tags (colored pills, card ring effects), batch tagging, filters (search/status/group/tag)
@@ -45,8 +51,13 @@ Environment variables: `DAM_PORT` (default 8787), `DAM_DATA_DIR` (default: curre
 - Diagnostics panel: network → app.devin.ai, API reachability, SQLite health, active session spot-check, webhook/proxy summary
 - Config export/import with **AES-256-GCM encryption** (PBKDF2-derived key, `DAMENC1` format) or plain JSON
 - Machine-ID manager: generate 64-hex device identifiers, bind per account
-- Activity log (filterable by event/level, clearable)
 - 15 theme colors, dark mode, privacy mode (masked emails/tokens), fully responsive UI
+
+### Logs
+- Dedicated **Logs** page over the activity log: free-text search across message and event (case-insensitive), level chips (info/warn/error), event dropdown built from the events actually present, row-limit control (200/500/1000)
+- Live mode: auto-refresh every 5s with a Live/Paused toggle; manual reload any time
+- CSV export of exactly the filtered view (proper quoting, ISO timestamps); clear-all with confirmation
+- Backend supports the same filters (`/api/activity?q=…&level=…&event=…`), so filtering can be server-side for big logs
 
 ## API (same-origin `/api`)
 
@@ -64,13 +75,13 @@ Environment variables: `DAM_PORT` (default 8787), `DAM_DATA_DIR` (default: curre
 ## Development & tests
 
 ```bash
-# backend: 37 tests (25 unit + 12 integration, in-process router + temp SQLite)
+# backend: 38 tests (25 unit + 13 integration, in-process router + temp SQLite)
 cd backend && cargo test
 
-# frontend: type-check, unit tests (vitest + RTL), production build
+# frontend: type-check, unit tests (vitest + RTL, 60 tests incl. registration parser + log helpers), production build
 cd frontend && npx tsc -b && npm test && npm run build
 
-# end-to-end: boots the release server + headless Chromium, 23 UI checks
+# end-to-end: boots the release server + headless Chromium, 30 UI checks
 cd backend && cargo build --release
 cd ../frontend && node e2e/run-e2e.mjs
 ```
@@ -103,6 +114,6 @@ frontend/
   e2e/run-e2e.mjs    Playwright E2E
 ```
 
-Note: bulk account *registration* against Devin (like the Kiro project's email-farm registrar) is intentionally not included; the login-capture flow stores accounts you already control. Machine IDs here are a manager for your own tooling, not a ban-evasion device.
+Note: bulk *sign-up* of brand-new Devin accounts (like the Kiro project's disposable-email registrar) is intentionally not included — the Registration page captures sessions for accounts you already control (email+password login or your own pasted token). Machine IDs here are a manager for your own tooling, not a ban-evasion device.
 
 License: AGPL-3.0
